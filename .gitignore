@@ -24,3 +24,5 @@ coverage/
 *.tsbuildinfo
 sql/local_passwords.sql
 cookies.txt
+
+.vercel/
