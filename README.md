@@ -13,6 +13,11 @@ Use Node.js 20+, Docker Desktop or a PostgreSQL database with pgvector, and npm.
 ```powershell
 npm.cmd ci
 Copy-Item .env.example .env.local
+```
+
+Generate a random `AUTH_SECRET` in `.env.local`. Set a separate `TRACEPREDICT_EVIDENCE_KEY` for restricted evidence before seeding.
+
+```powershell
 docker compose up -d
 npm.cmd run db:init -- --demo-users
 npm.cmd run ml:train -- --demo
@@ -21,7 +26,7 @@ npm.cmd run dev
 
 In another terminal run `npm.cmd run ops:worker` to process alerts, acknowledgement escalations, and restricted evidence expiry.
 
-Set a unique `AUTH_SECRET` in `.env.local` before starting. If you already have a TraceVault database connected, use `npm.cmd run db:migrate` to add predictions without resetting it.
+If you already have a database connected, run `npm.cmd run db:migrate` to upgrade it in place and encrypt legacy restricted evidence.
 
 Open [TracePredict](http://localhost:3000) and sign in as `jaanhavi@tracevault.io` with `Password@123` after initializing locally with `--demo-users`. The admin demo login is `admin@tracevault.io` with the same password. Use those credentials only for local demos.
 

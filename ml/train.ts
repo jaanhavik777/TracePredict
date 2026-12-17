@@ -5,8 +5,10 @@ import { z } from "zod";
 import { rowSchema, type TrainingRow } from "./contracts";
 import { evaluate, tasks, type Method, type Model, type Task } from "./model";
 import { demoRows } from "./demo";
+import { logError } from "../lib/security/logging";
 
 const methods = ["baseline", "nearest", "weighted"] as const;
+class TrainingError extends Error {}
 
 function trainingAt(task: Task, rows: TrainingRow[], cutoff: string) {
   return rows.flatMap((row) => {
@@ -20,7 +22,7 @@ function trainingAt(task: Task, rows: TrainingRow[], cutoff: string) {
 export function train(rows: TrainingRow[], source: Model["source"]): Model {
   const sorted = [...rows].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const times = [...new Set(sorted.map((row) => row.createdAt))];
-  if (times.length < 30) throw new Error("At least 30 distinct intake times are needed for chronological evaluation.");
+  if (times.length < 30) throw new TrainingError("At least 30 distinct intake times are needed for chronological evaluation.");
   const validationStart = times[Math.floor(times.length * 0.6)];
   const testStart = times[Math.floor(times.length * 0.8)];
   const validationRows = sorted.filter((r) => r.createdAt >= validationStart && r.createdAt < testStart);
@@ -64,7 +66,7 @@ export function train(rows: TrainingRow[], source: Model["source"]): Model {
 
 async function main() {
   const [input, output = ".models/incident-model.json"] = process.argv.slice(2);
-  if (!input) throw new Error("Usage: npm run ml:train -- --demo | <training.json> [model.json]");
+  if (!input) throw new TrainingError("Usage: npm run ml:train -- --demo | <training.json> [model.json]");
   const demo = input === "--demo";
   const rows = demo ? demoRows() : z.array(rowSchema).parse(JSON.parse(await readFile(input, "utf8")));
   const model = train(rows, demo ? "synthetic" : "historical");
@@ -74,10 +76,11 @@ async function main() {
     const { method, enabled, test } = model.models[task];
     return { task, method, enabled, testRows: test.rows, macroF1: test.macroF1, mae: test.mae, rmse: test.rmse };
   }));
-  console.log(`Saved ${model.source} model ${model.version} to ${output}`);
+  console.log(`Saved ${model.source} model ${model.version}.`);
 }
 
 if (require.main === module) main().catch((error) => {
-  console.error(error.message);
+  if (error instanceof TrainingError) console.error(error.message);
+  else logError("model_training_failed", error);
   process.exitCode = 1;
 });

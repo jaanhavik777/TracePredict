@@ -5,6 +5,8 @@ import { statusInput, type Evidence, type Signal } from "@/lib/ops/contracts";
 import { caseEvent, coordination } from "@/lib/ops/coordination";
 import { caseImpact } from "@/lib/ops/impact";
 import { redactSummary } from "@/lib/ops/redaction";
+import { caseIntelligence } from "@/lib/ops/case-intelligence";
+import { markdownText } from "@/lib/security/output";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -32,24 +34,25 @@ export async function GET(req: NextRequest, { params }: Context) {
         );
         const impact = await caseImpact(client, record.service_id, record.environment, record.opened_at, record.team_id);
         const response = await coordination(client, record);
+        const intelligence = exporting ? undefined : await caseIntelligence(client, record);
         await audit(client, record.team_id, user.id, postmortem ? "POSTMORTEM_EXPORTED" : exporting ? "CASE_EXPORTED" : "CASE_VIEWED", id);
-        return { case: record, role, signals, evidence, impact, coordination: response };
+        return { case: record, role, signals, evidence, impact, coordination: response, intelligence };
       });
       if (postmortem) {
         const { case: record, coordination: response } = report;
         const owner = (id: number | null) => response.owners.find((item) => item.user_id === id)?.full_name
           ?? (id === null ? "Unassigned" : `User #${id}`);
         const draft = [
-          `# ${record.title}`, "",
-          `Service: ${record.service_name} (${record.environment})`,
+          `# ${markdownText(record.title)}`, "",
+          `Service: ${markdownText(record.service_name)} (${markdownText(record.environment)})`,
           `Opened: ${new Date(record.opened_at).toISOString()}`,
           `Resolved: ${record.resolved_at ? new Date(record.resolved_at).toISOString() : "Pending"}`,
-          `Owner: ${owner(record.owner_id)}`, "",
-          "## Recorded resolution", record.resolution ?? "", "",
+          `Owner: ${markdownText(owner(record.owner_id))}`, "",
+          "## Recorded resolution", markdownText(record.resolution ?? ""), "",
           "## Timeline",
-          ...[...response.events].reverse().map((event) => `- ${new Date(event.created_at).toISOString()} — ${event.detail}`),
+          ...[...response.events].reverse().map((event) => `- ${new Date(event.created_at).toISOString()} — ${markdownText(event.detail)}`),
           "", "## Follow-up actions",
-          ...response.followups.map((item) => `- [${item.done_at ? "x" : " "}] ${item.title} (${owner(item.owner_id)}, due ${item.due_on})`),
+          ...response.followups.map((item) => `- [${item.done_at ? "x" : " "}] ${markdownText(item.title)} (${markdownText(owner(item.owner_id))}, due ${item.due_on})`),
         ].join("\n");
         return new NextResponse(draft, { headers: {
           "Content-Type": "text/markdown; charset=utf-8", "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store",

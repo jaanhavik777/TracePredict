@@ -1,6 +1,7 @@
 import { loadEnvConfig } from "@next/env";
 import { randomUUID } from "node:crypto";
 import { signAlert, webhookKey } from "../lib/ops/webhook";
+import { logError } from "../lib/security/logging";
 
 loadEnvConfig(process.cwd());
 
@@ -38,13 +39,21 @@ async function main() {
       headers: { "content-type": "application/json", "x-trace-timestamp": timestamp,
         "x-trace-signature": "sha256=" + signAlert(key, timestamp, body) },
     });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error ?? "The alert was not accepted");
-    console.log(`${result.duplicate ? "Duplicate acknowledged" : "Alert queued"} · ${result.deliveryId ?? result.caseId}`);
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      logError("demo_alert_rejected", undefined, { upstreamStatus: response.status });
+      process.exitCode = 1;
+      return;
+    }
+    const { duplicate, deliveryId, caseId } = await response.json();
+    const id = deliveryId ?? caseId;
+    const label = duplicate === true ? "Duplicate acknowledged" : "Alert queued";
+    const validId = typeof id === "string" && id.length === 36 && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id);
+    console.log(validId ? `${label} · ${id}` : label);
   }
 }
 
 main().catch((error) => {
-  console.error(error.message);
+  logError("demo_alert_send_failed", error);
   process.exitCode = 1;
 });

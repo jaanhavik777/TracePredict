@@ -2,6 +2,7 @@ import { loadEnvConfig } from "@next/env";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { rowSchema, timeFeatures } from "./contracts";
+import { logError } from "../lib/security/logging";
 
 async function main() {
   loadEnvConfig(process.cwd());
@@ -38,7 +39,7 @@ async function main() {
     const target = process.argv[2] ?? ".models/training.json";
     await mkdir(dirname(target), { recursive: true });
     await writeFile(target, JSON.stringify(rows, null, 2));
-    console.log(`Exported ${rows.length} incidents, ${rows.filter((row) => row.resolvedAt).length} resolved, to ${target}`);
+    console.log(`Exported ${rows.length} incidents, ${rows.filter((row) => row.resolvedAt).length} resolved.`);
     for (const key of ["severity", "cause"] as const) {
       const counts: Record<string, number> = {};
       for (const row of rows) {
@@ -52,6 +53,6 @@ async function main() {
   }
 }
 main().catch((error) => {
-  console.error(error.message);
+  logError("training_export_failed", error);
   process.exitCode = 1;
 });

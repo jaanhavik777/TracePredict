@@ -1,5 +1,6 @@
 
 import { loadEnvConfig } from "@next/env";
+import { logError } from "../lib/security/logging";
 
 loadEnvConfig(process.cwd());
 
@@ -44,6 +45,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("Backfill failed:", error);
+  logError("embedding_backfill_failed", error);
   process.exitCode = 1;
 });

@@ -28,6 +28,7 @@ jobs:
       DATABASE_URL: postgresql://tracevault:tracevault@127.0.0.1:55432/tracevault
       AUTH_SECRET: ci-only-session-key-ephemeral-runner
       TRACEPREDICT_WEBHOOK_SECRET: ci-only-webhook-key-ephemeral-runner
+      TRACEPREDICT_EVIDENCE_KEY: ci-only-evidence-key-ephemeral-runner
       OLLAMA_TIMEOUT_MS: 1000
       TV_BASE_URL: http://127.0.0.1:3037
       TRACEPREDICT_EXPECT_MODEL: 1
@@ -39,6 +40,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run ops:test
+      - run: npm run security:test
       - run: npm run ml:test
       - run: npm run db:init -- --demo-users
       - run: npm run db:migrate

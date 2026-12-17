@@ -3,6 +3,7 @@
 
 import { query } from "@/lib/db";
 import { HttpError } from "@/lib/auth";
+import { logError } from "@/lib/security/logging";
 
 const EMBEDDING_MODEL =
   process.env.EMBEDDING_MODEL || "nomic-embed-text";
@@ -47,7 +48,7 @@ export async function embedText(text: string): Promise<number[]> {
       (error.name === "TimeoutError" || error.name === "AbortError")
         ? `Ollama did not respond within ${OLLAMA_TIMEOUT_MS} ms`
         : "Ollama could not be reached";
-    console.error(`${detail}:`, error);
+    logError("embedding_provider_unavailable", error);
     throw new HttpError(
       503,
       `Semantic search is unavailable. ${detail}. Start Ollama and ensure ${EMBEDDING_MODEL} is installed.`
@@ -55,8 +56,8 @@ export async function embedText(text: string): Promise<number[]> {
   }
 
   if (!response.ok) {
-    const body = (await response.text()).slice(0, 300);
-    console.error(`Ollama embedding request failed (${response.status}): ${body}`);
+    await response.body?.cancel().catch(() => {});
+    logError("embedding_provider_rejected_request", undefined, { upstreamStatus: response.status });
     throw new HttpError(
       503,
       response.status === 404
@@ -115,7 +116,7 @@ export async function upsertIncidentEmbedding(
     );
 
     if (rows.length === 0) {
-      console.error(`Incident ${incidentId} not found`);
+      logError("embedding_incident_missing", undefined, { incidentId });
       return false;
     }
 
@@ -152,10 +153,7 @@ export async function upsertIncidentEmbedding(
 
     return true;
   } catch (error) {
-    console.error(
-      `Failed to create embedding for incident ${incidentId}:`,
-      error
-    );
+    logError("embedding_write_failed", error, { incidentId });
     return false;
   }
 }

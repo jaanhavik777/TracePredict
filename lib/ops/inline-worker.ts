@@ -1,4 +1,5 @@
 import { enforceCasePolicies, workDelivery } from "./worker";
+import { logError } from "@/lib/security/logging";
 
 export const usesInlineWorker = () => process.env.TRACEPREDICT_WORKER_MODE === "inline";
 
@@ -8,7 +9,7 @@ export async function processInlineDelivery(deliveryId: string) {
     await workDelivery(deliveryId);
   } catch (error) {
     // The accepted delivery remains durable and can be retried on the next request.
-    console.error("Request-triggered delivery processing failed", (error as Error).message);
+    logError("inline_delivery_failed", error);
   }
 }
 
@@ -23,6 +24,6 @@ export async function maintainInlineQueue() {
     }
     await enforceCasePolicies();
   } catch (error) {
-    console.error("Request-triggered case maintenance failed", (error as Error).message);
+    logError("inline_maintenance_failed", error);
   }
 }

@@ -1,5 +1,6 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { loadEnvConfig } from "@next/env";
+import { logError } from "../lib/security/logging";
 
 async function main() {
   loadEnvConfig(process.cwd());
@@ -17,8 +18,8 @@ async function main() {
         }
         await enforceCasePolicies();
       } catch (error) {
-        console.error("Security Ops worker iteration failed:", (error as Error).message);
         if (once) throw error;
+        logError("worker_iteration_failed", error);
       }
       if (!once && !stopping) await delay(1500);
     } while (!once && !stopping);
@@ -27,4 +28,7 @@ async function main() {
   }
 }
 
-main().catch(() => { process.exitCode = 1; });
+main().catch((error) => {
+  logError("worker_failed", error);
+  process.exitCode = 1;
+});

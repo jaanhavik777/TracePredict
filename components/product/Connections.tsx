@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
 import { api } from "@/lib/api-client";
-import type { Team } from "@/lib/ops/contracts";
+import { environments, type Team } from "@/lib/ops/contracts";
+import DeliveryHistory from "./DeliveryHistory";
 
 type Service = { team_id: string; service_id: number; name: string };
 type Source = { source_id: string; team_id: string; name: string; provider: "signed" | "github"; enabled: boolean; repository: string | null; service_id: number; last_delivery: string | null };
@@ -17,6 +18,7 @@ export default function Connections() {
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [selectedSource, selectSource] = useState("");
 
   async function load() {
     const workspace = await api<Data>("/api/workspace");
@@ -27,6 +29,7 @@ export default function Connections() {
   const team = data?.teams.find((item) => item.team_id === teamId);
   const services = data?.services.filter((item) => item.team_id === teamId) ?? [];
   const lead = team?.role === "LEAD" || team?.role === "ADMIN";
+  const selected = data?.connections.find((source) => source.team_id === teamId && source.source_id === selectedSource);
 
   async function submit(body: Record<string, unknown>) {
     setBusy(true);
@@ -49,7 +52,10 @@ export default function Connections() {
   function read(event: FormEvent<HTMLFormElement>, action: string) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
-    void submit({ ...values, action, ...(values.serviceId ? { serviceId: Number(values.serviceId) } : {}) });
+    const { deployedAt, ...fields } = values;
+    void submit({ ...fields, action,
+      ...(values.serviceId ? { serviceId: Number(values.serviceId) } : {}),
+      ...(deployedAt ? { deployedAt: new Date(String(deployedAt)).toISOString() } : {}) });
   }
 
   return <main>
@@ -59,7 +65,7 @@ export default function Connections() {
     </div>
     <p className="muted">Connect a repository or alerting tool to log issues in your workspace.</p>
     {data && <label className="product-selector">Workspace
-      <select value={teamId} onChange={(event) => { setTeam(event.target.value); setResult(undefined); setNotice(""); }}>
+      <select value={teamId} onChange={(event) => { setTeam(event.target.value); setResult(undefined); setNotice(""); selectSource(""); }}>
         {data.teams.map((item) => <option key={item.team_id} value={item.team_id}>{item.name}</option>)}
       </select>
     </label>}
@@ -106,6 +112,15 @@ export default function Connections() {
             <label>Role<select name="role"><option value="RESPONDER">Responder</option><option value="AUDITOR">Auditor</option></select></label>
             <button className="btn btn-blue" disabled={busy}>Create invitation link</button>
           </form>
+          <form className="card product-form" onSubmit={(event) => read(event, "deployment")}>
+            <h2>Record a deployment</h2>
+            <label>Service<select name="serviceId" required>{services.map((service) => <option value={service.service_id} key={service.service_id}>{service.name}</option>)}</select></label>
+            <label>Version<input name="version" required maxLength={100} /></label>
+            <label>Environment<select name="environment">{environments.map((environment) => <option key={environment}>{environment}</option>)}</select></label>
+            <label>Status<select name="deploymentStatus"><option value="SUCCESS">Succeeded</option><option value="FAILED">Failed</option><option value="ROLLED_BACK">Rolled back</option></select></label>
+            <label>Deployment time (defaults to now)<input name="deployedAt" type="datetime-local" /></label>
+            <button className="btn btn-blue" disabled={busy || !services.length}>Record deployment</button>
+          </form>
         </div>
       </div>
       <section className="card">
@@ -114,12 +129,17 @@ export default function Connections() {
         <ul className="panel-list">{data?.connections.filter((source) => source.team_id === teamId).map((source) => <li key={source.source_id}>
           <div><strong>{source.name}</strong><p className="muted">{source.repository ?? "Signed webhook"} · {source.enabled ? "Enabled" : "Revoked"}
             {source.last_delivery ? " · Last received " + new Date(source.last_delivery).toLocaleString() : " · Awaiting first delivery"}</p></div>
-          {source.enabled && <div className="row">
+          <div className="row">
+            <button className="btn btn-blue btn-sm" aria-pressed={selectedSource === source.source_id}
+              onClick={() => selectSource(source.source_id)}>Delivery history</button>
+            {source.enabled && <>
             <button className="btn btn-blue btn-sm" disabled={busy} onClick={() => submit({ action: "test", sourceId: source.source_id })}>Send test issue</button>
             <button className="btn btn-blue btn-sm danger" disabled={busy} onClick={() => submit({ action: "revoke", sourceId: source.source_id })}>Revoke</button>
-          </div>}
+            </>}
+          </div>
         </li>)}</ul>
       </section>
+      {selected && <DeliveryHistory key={selected.source_id} teamId={teamId} sourceId={selected.source_id} name={selected.name} />}
     </>}
   </main>;
 }

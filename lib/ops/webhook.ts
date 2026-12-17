@@ -1,12 +1,13 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { AuthError, HttpError } from "@/lib/auth";
+import { isServiceSecret } from "@/lib/security/secrets";
 
 const maxBytes = 12_288;
 const maxClockSkewSeconds = 300;
 
 export function webhookKey(sourceId: string) {
   const master = process.env.TRACEPREDICT_WEBHOOK_SECRET;
-  if (!master || master.length < 32) {
+  if (!isServiceSecret(master)) {
     throw new HttpError(503, "Alert intake needs TRACEPREDICT_WEBHOOK_SECRET configured");
   }
   return createHmac("sha256", master).update("tracepredict:alert:v1:" + sourceId).digest("hex");

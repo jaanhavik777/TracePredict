@@ -5,6 +5,7 @@ import { query } from "@/lib/db";
 import {
   requireRole,
   hashPassword,
+  fitsBcryptPassword,
   handleError,
 } from "@/lib/auth";
 
@@ -12,7 +13,7 @@ const createUserSchema = z.object({
   role_id: z.number().int().positive(),
   full_name: z.string().trim().min(1).max(100),
   email: z.string().trim().email().max(150),
-  password: z.string().min(8).max(100),
+  password: z.string().min(8).max(72).refine(fitsBcryptPassword, "Use at most 72 bytes"),
 });
 
 const updateUserSchema = z.object({

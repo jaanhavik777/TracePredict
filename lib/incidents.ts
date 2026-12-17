@@ -2,6 +2,7 @@
 import type { PoolClient } from "pg";
 import { AuthError, HttpError, type SessionUser } from "@/lib/auth";
 import { upsertIncidentEmbedding } from "@/lib/embeddings";
+import { logError } from "@/lib/security/logging";
 import { causes } from "@/ml/contracts";
 
 export const ROOT_CAUSE_CATEGORIES = causes;
@@ -54,6 +55,6 @@ export async function refreshEmbedding(incidentId: number): Promise<void> {
   try {
     await upsertIncidentEmbedding(incidentId);
   } catch (e) {
-    console.error("embedding refresh failed for incident", incidentId, e);
+    logError("incident_embedding_refresh_failed", e, { incidentId });
   }
 }

@@ -17,7 +17,7 @@ export default function ImpactMap({ nodes, deployments }: { nodes: ImpactNode[];
   const path = focus?.relation === "DOWNSTREAM" ? [...focus.path].reverse() : focus?.path;
   const recent = deployments.filter((item) => item.service_id === focus?.service_id);
   return <section className="ops-card ops-padded">
-    <h2>Service impact</h2>
+    <h2 id="service-impact">Service impact</h2>
     <p className="ops-muted">Select a service to inspect the dependency path and deployments before this case opened.</p>
     <div className="ops-map">
       {columns.map(([relation, title]) => <div className="ops-map-column" key={relation} data-relation={relation}>

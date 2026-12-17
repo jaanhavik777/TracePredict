@@ -3,6 +3,7 @@ import { readFile, stat } from "node:fs/promises";
 import type { z } from "zod";
 import { query } from "./db";
 import { HttpError } from "./auth";
+import { logError } from "./security/logging";
 import { featureSchema, timeFeatures, type intakeSchema } from "../ml/contracts";
 import type { Model } from "../ml/model";
 
@@ -18,7 +19,7 @@ export async function loadModel(): Promise<Model | null> {
     cached = { path, modified: mtimeMs, model };
     return model;
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("Could not load incident model", error);
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") logError("incident_model_load_failed", error);
     return null;
   }
 }

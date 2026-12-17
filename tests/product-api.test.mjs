@@ -49,6 +49,10 @@ test("signup, repository issues, invitation, and workspace isolation", async () 
     }));
     assert.notEqual(one.teamId, two.teamId);
     assert.equal((await request("/api/incidents", undefined, one.cookie)).status, 403);
+    const deployment = { action: "deployment", teamId: one.teamId, serviceId: one.serviceId,
+      version: "v2.3.0", environment: "production", deploymentStatus: "SUCCESS" };
+    assert.equal((await request("/api/workspace", { ...deployment, serviceId: two.serviceId }, one.cookie)).status, 400);
+    assert.equal((await request("/api/workspace", deployment, one.cookie)).status, 200);
     const credentials = await request("/api/workspace", {
       action: "github", name: "Example repo", teamId: one.teamId, serviceId: one.serviceId, repository: "test-org/example",
     }, one.cookie);
@@ -81,10 +85,41 @@ test("signup, repository issues, invitation, and workspace isolation", async () 
     const owned = await request(endpoint, undefined, one.cookie);
     assert.equal(owned.status, 200, JSON.stringify(owned.json));
     assert.match(owned.json.signals[0].issue_url, /^https:\/\/github\.com\/test-org\/example\/issues\/[12]$/);
+    assert.equal(owned.json.impact.deployments[0]?.version, "v2.3.0");
     assert.doesNotMatch(JSON.stringify(owned.json), /ignored raw body/);
     assert.equal((await request(endpoint, undefined, two.cookie)).status, 404);
     assert.equal((await request("/api/ops/reports?team=" + one.teamId, undefined, two.cookie)).status, 404);
     assert.deepEqual((await request("/api/ops", undefined, two.cookie)).json.cases, []);
+
+    const historical = cases[1].case_id;
+    await pool.query(
+      "UPDATE ops.cases SET status = 'RESOLVED', resolved_at = clock_timestamp(), resolution = 'Reverted the earlier deployment.' WHERE case_id = $1",
+      [historical],
+    );
+    const foreign = randomUUID();
+    await pool.query(
+      `INSERT INTO ops.cases (case_id, team_id, service_id, environment, title, category, severity, status, opened_at, resolved_at, resolution)
+       VALUES ($1, $2, $3, 'production', 'Example issue', 'OTHER', 2,
+         'RESOLVED', now() - interval '2 hours', now() - interval '1 hour', 'Private foreign resolution')`,
+      [foreign, two.teamId, two.serviceId],
+    );
+    const intelligence = (await request(endpoint, undefined, one.cookie)).json.intelligence;
+    assert.deepEqual(intelligence.relatedCases.map((match) => match.caseId), [historical]);
+    assert.match(intelligence.relatedCases[0].resolution, /Reverted the earlier deployment/);
+    assert.doesNotMatch(JSON.stringify(intelligence), /Private foreign resolution/);
+    assert.equal(intelligence.severity, null);
+    assert.equal(intelligence.duration, null);
+
+    const githubId = credentials.json.path.split("/").at(-1);
+    const historyPath = (team, source) => "/api/workspace/deliveries?" + new URLSearchParams({ teamId: team, sourceId: source });
+    const githubHistory = historyPath(one.teamId, githubId);
+    const deliveries = await request(githubHistory, undefined, one.cookie);
+    assert.equal(deliveries.status, 200, JSON.stringify(deliveries.json));
+    assert.equal(deliveries.json.entries.filter((entry) => entry.outcome === "PROCESSED").length, 2);
+    assert.ok(deliveries.json.entries.some((entry) => entry.reason === "WRONG_REPOSITORY"));
+    assert.ok(deliveries.json.entries.some((entry) => entry.duplicate_count === 1));
+    assert.doesNotMatch(JSON.stringify(deliveries.json), /payload|ignored raw body/);
+    assert.equal((await request(githubHistory, undefined, two.cookie)).status, 404);
 
     const generic = await request("/api/workspace", {
       action: "signed", teamId: one.teamId, name: "Example alerting tool", serviceId: one.serviceId,
@@ -107,17 +142,40 @@ test("signup, repository issues, invitation, and workspace isolation", async () 
       await new Promise((resolve) => setTimeout(resolve, 300));
     }
     assert.equal(genericStatus, "PROCESSED");
+    const genericId = generic.json.path.split("/").at(-1);
+    const target = randomUUID();
+    const retryPayload = { ...JSON.parse(body), eventId: suffix + "-retry" };
+    await pool.query(
+      `INSERT INTO ops.deliveries (delivery_id, team_id, source_id, event_id, payload_hash, payload, status, attempts, failure_code)
+       VALUES ($1, $2, $3, $4, 'fixture', $5, 'FAILED', 5, 'PROCESSING_ERROR')`,
+      [target, one.teamId, genericId, retryPayload.eventId, retryPayload],
+    );
+    const replay = { teamId: one.teamId, sourceId: genericId, deliveryId: target };
+    assert.equal((await request("/api/workspace/deliveries", replay, two.cookie)).status, 404);
+    const retried = await request("/api/workspace/deliveries", replay, one.cookie);
+    assert.equal(retried.status, 200, JSON.stringify(retried.json));
+    let grouped;
+    for (let i = 0; i < 25 && !grouped; i++) {
+      const result = await request(historyPath(one.teamId, genericId) + "&status=GROUPED", undefined, one.cookie);
+      grouped = result.json.entries.find((entry) => entry.id === target);
+      if (!grouped) await new Promise((resolve) => setTimeout(resolve, 300));
+    }
+    assert.ok(grouped?.case_id);
+    assert.equal(grouped.attempts, 1);
+    assert.equal((await request("/api/workspace/deliveries", replay, one.cookie)).status, 409);
 
     const evidence = await request(endpoint + "/evidence", { summary: "Integration evidence", restricted: "Private fixture detail" }, one.cookie);
     assert.equal(evidence.status, 201, JSON.stringify(evidence.json));
     const detailPath = endpoint + "/evidence?id=" + evidence.json.evidenceId;
     assert.equal((await request(detailPath, undefined, one.cookie)).json.detail, "Private fixture detail");
     assert.equal((await request(detailPath, undefined, two.cookie)).status, 404);
-    if (process.env.TRACEPREDICT_EVIDENCE_KEY) {
-      const { rows: [stored] } = await pool.query("SELECT detail FROM ops.restricted_evidence WHERE evidence_id = $1", [evidence.json.evidenceId]);
-      assert.match(stored.detail, /^v1:/);
-      assert.doesNotMatch(stored.detail, /Private fixture detail/);
-    }
+    const { rows: [stored] } = await pool.query("SELECT detail FROM ops.restricted_evidence WHERE evidence_id = $1", [evidence.json.evidenceId]);
+    assert.match(stored.detail, /^v1:/);
+    assert.doesNotMatch(stored.detail, /Private fixture detail/);
+    await assert.rejects(
+      pool.query("UPDATE ops.restricted_evidence SET detail = $1 WHERE evidence_id = $2", ["Plain fixture", evidence.json.evidenceId]),
+      { code: "23514", constraint: "restricted_evidence_envelope_check" },
+    );
 
     const invitation = await request("/api/workspace", { action: "invite", teamId: one.teamId, email: email("invite"), role: "AUDITOR" }, one.cookie);
     assert.equal(invitation.status, 200);
@@ -128,6 +186,7 @@ test("signup, repository issues, invitation, and workspace isolation", async () 
     accountIds.push(joined.json.userId);
     assert.equal((await request("/api/workspace/join", { invite }, joined.cookie)).status, 400);
     assert.equal((await request(endpoint, undefined, joined.cookie)).status, 200);
+    assert.equal((await request(githubHistory, undefined, joined.cookie)).status, 403);
   } finally {
     try {
       await pool.query("DELETE FROM ops.audit WHERE actor_id = ANY($1::int[])", [accountIds]);

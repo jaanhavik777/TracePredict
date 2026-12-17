@@ -1,5 +1,6 @@
 
 import { loadEnvConfig } from "@next/env";
+import { logError } from "../lib/security/logging";
 
 loadEnvConfig(process.cwd());
 
@@ -38,6 +39,6 @@ async function main() {
 }
 
 main().catch((error) => {
-  console.error("Embedding generation failed:", error);
+  logError("embedding_generation_failed", error);
   process.exitCode = 1;
 });

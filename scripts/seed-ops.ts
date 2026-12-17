@@ -1,5 +1,6 @@
 import { loadEnvConfig } from "@next/env";
 import { withDemo } from "./ops-demo";
+import { logError } from "../lib/security/logging";
 
 loadEnvConfig(process.cwd());
 async function main() {
@@ -12,6 +13,6 @@ async function main() {
   }
 }
 main().catch((error) => {
-  console.error(error.message);
+  logError("demo_seed_failed", error);
   process.exitCode = 1;
 });

@@ -3,16 +3,20 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { api } from "@/lib/api-client";
+import { safeGitHubIssueUrl } from "@/lib/security/output";
 import { severityNames, type Evidence, type SecurityCase, type Signal, type TeamRole } from "@/lib/ops/contracts";
 import type { DeploymentSignal, ImpactNode } from "@/lib/ops/impact";
 import ImpactMap from "./ImpactMap";
 import ResponsePlan from "./ResponsePlan";
+import CaseIntelligencePanel from "./CaseIntelligencePanel";
+import type { CaseIntelligence } from "@/lib/ops/case-intelligence";
 import type { Coordination } from "@/lib/ops/coordination";
 import { pretty, timestamp } from "./format";
 
 type CaseReport = {
   case: SecurityCase; role: TeamRole; evidence: Evidence[]; signals: Signal[];
   impact: { nodes: ImpactNode[]; deployments: DeploymentSignal[] }; coordination: Coordination;
+  intelligence: CaseIntelligence;
 };
 
 export default function Investigation({ id }: { id: string }) {
@@ -93,18 +97,25 @@ export default function Investigation({ id }: { id: string }) {
     {record.resolution && <section className="ops-card ops-padded"><h2>Resolution</h2><p>{record.resolution}</p>
       {record.resolved_at && <small className="ops-muted">Resolved {timestamp(record.resolved_at)}</small>}</section>}
     <ImpactMap {...report.impact} />
+    <CaseIntelligencePanel intelligence={report.intelligence}
+      open={record.status !== "RESOLVED"}
+      nextStep={report.coordination.runbook?.steps.find((_, index) => !record.checked_steps.includes(index))}
+      deploymentCount={report.impact.deployments.filter((item) => item.service_id === record.service_id).length} />
     <ResponsePlan record={record} response={report.coordination} canWrite={report.role !== "AUDITOR"} busy={busy}
       postmortem={sensitive ? endpoint + "?format=postmortem" : undefined}
       submit={(body) => void update(() => api(endpoint + "/coordination", { method: "POST", body }))} />
     <div className="ops-profile-grid">
       <section className="ops-card ops-padded"><h2>Alert timeline</h2>
         <p className="ops-muted">Alerts group by team, service, environment, and category within 15 minutes of the previous signal.</p>
-        {report.signals.length ? <ol className="ops-items">{report.signals.map((signal) => <li key={signal.alert_id}>
-          <div><strong>{signal.title}</strong><p>{signal.message}</p>
-            {signal.issue_url && <a href={signal.issue_url} target="_blank" rel="noreferrer">Open GitHub issue</a>}
-            <small>{timestamp(signal.occurred_at)}</small></div>
-          <span className={`ops-severity ops-severity-${signal.severity}`}>{severityNames[signal.severity]}</span>
-        </li>)}</ol> : <p className="ops-muted">No incoming alerts are linked to this case.</p>}
+        {report.signals.length ? <ol className="ops-items">{report.signals.map((signal) => {
+          const issueUrl = safeGitHubIssueUrl(signal.issue_url);
+          return <li key={signal.alert_id}>
+            <div><strong>{signal.title}</strong><p>{signal.message}</p>
+              {issueUrl && <a href={issueUrl} target="_blank" rel="noopener noreferrer">Open GitHub issue</a>}
+              <small>{timestamp(signal.occurred_at)}</small></div>
+            <span className={`ops-severity ops-severity-${signal.severity}`}>{severityNames[signal.severity]}</span>
+          </li>;
+        })}</ol> : <p className="ops-muted">No incoming alerts are linked to this case.</p>}
       </section>
       <section className="ops-card ops-padded"><h2>Evidence</h2>
         {!!report.evidence.length && <ul className="ops-items">{report.evidence.map((item) => <li key={item.evidence_id}>

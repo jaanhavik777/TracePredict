@@ -1,4 +1,5 @@
 import type { PoolClient } from "pg";
+import { evidenceKeyConfigured, protectEvidence } from "../lib/ops/evidence-crypto";
 
 const identity = "6bae44c1-b61e-4c52-bb06-69ce448a0382";
 const operations = "6bae44c1-b61e-4c52-bb06-69ce448a0383";
@@ -42,17 +43,19 @@ export async function withDemo(client: PoolClient) {
      FROM ops.cases WHERE case_id = $2 ON CONFLICT DO NOTHING`, [source, identityCase],
   );
   const evidenceId = "6bae44c1-b61e-4c52-bb06-69ce448a0388";
+  const restricted = evidenceKeyConfigured()
+    ? protectEvidence("Synthetic audit reference: IDENTITY-DEMO-042. Actor reference: fictional-demo-reviewer.", identity, evidenceId)
+    : null;
   const { rowCount } = await client.query(
     `INSERT INTO ops.evidence (evidence_id, case_id, team_id, author_id, summary, has_restricted)
-     SELECT $1, c.case_id, c.team_id, u.user_id, 'Permission change verified in the identity audit log. Internal reference held in restricted evidence.', TRUE
+     SELECT $1, c.case_id, c.team_id, u.user_id, 'Permission change verified in the identity audit log.', $3
      FROM ops.cases c CROSS JOIN users u WHERE c.case_id = $2 AND u.email = 'jaanhavi@tracevault.io'
-     ON CONFLICT DO NOTHING`, [evidenceId, identityCase],
+     ON CONFLICT DO NOTHING`, [evidenceId, identityCase, !!restricted],
   );
   if (rowCount) {
-    await client.query(
-      `INSERT INTO ops.restricted_evidence (evidence_id, team_id, detail)
-       VALUES ($1, $2, 'Synthetic audit reference: IDENTITY-DEMO-042. Actor reference: fictional-demo-reviewer.')`,
-      [evidenceId, identity],
+    if (restricted) await client.query(
+      "INSERT INTO ops.restricted_evidence (evidence_id, team_id, detail) VALUES ($1, $2, $3)",
+      [evidenceId, identity, restricted],
     );
     await client.query("INSERT INTO ops.audit (team_id, action, target) VALUES ($1, 'ALERT_RECEIVED', $2), ($1, 'EVIDENCE_ADDED', $3)",
       [identity, identityCase, evidenceId]);

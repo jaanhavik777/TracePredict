@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
 import { withTransaction } from "@/lib/db";
+import { safeGitHubIssueUrl } from "@/lib/security/output";
 import { audit } from "./access";
 import { alertInput } from "./contracts";
 import { caseEvent } from "./coordination";
@@ -43,11 +44,11 @@ async function processAlert(client: PoolClient, job: Delivery) {
     `INSERT INTO ops.alerts (alert_id, case_id, source_id, team_id, external_id, payload_hash, title, message, severity, occurred_at, received_at, issue_url)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
     [randomUUID(), caseId, job.source_id, teamId, alert.eventId, job.payload_hash, alert.title, alert.message,
-      alert.severity, alert.occurredAt, job.received_at, issueUrl ?? null],
+      alert.severity, alert.occurredAt, job.received_at, safeGitHubIssueUrl(issueUrl)],
   );
   await caseEvent(client, { case_id: caseId, team_id: teamId }, null, "ALERT_RECEIVED", alert.title);
   await audit(client, teamId, null, "ALERT_RECEIVED", caseId);
-  return caseId;
+  return { caseId, grouped: Boolean(open) };
 }
 
 export async function workDelivery(deliveryId?: string) {
@@ -63,11 +64,11 @@ export async function workDelivery(deliveryId?: string) {
     if (!job) return false;
     await client.query("SAVEPOINT process_delivery");
     try {
-      const caseId = await processAlert(client, job);
+      const { caseId, grouped } = await processAlert(client, job);
       await client.query(
         `UPDATE ops.deliveries SET status = 'PROCESSED', case_id = $2, attempts = attempts + 1,
-         processed_at = clock_timestamp(), failure_code = NULL, payload = NULL WHERE delivery_id = $1`,
-        [job.delivery_id, caseId],
+         processed_at = clock_timestamp(), failure_code = NULL, payload = NULL, grouped = $3 WHERE delivery_id = $1`,
+        [job.delivery_id, caseId, grouped],
       );
     } catch (error) {
       await client.query("ROLLBACK TO SAVEPOINT process_delivery");
@@ -115,5 +116,10 @@ export async function enforceCasePolicies() {
       RETURNING e.evidence_id, e.team_id`,
     );
     for (const item of expired) await audit(client, item.team_id, null, "RESTRICTED_EVIDENCE_EXPIRED", item.evidence_id);
+    await client.query(
+      `DELETE FROM ops.delivery_rejections WHERE rejection_id IN (
+         SELECT rejection_id FROM ops.delivery_rejections WHERE received_at < now() - INTERVAL '30 days'
+         ORDER BY received_at LIMIT 100 FOR UPDATE SKIP LOCKED)`,
+    );
   });
 }

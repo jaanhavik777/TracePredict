@@ -1,10 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { AuthError, HttpError, handleError } from "@/lib/auth";
+import { AuthError, handleError } from "@/lib/auth";
 import { resourceId } from "@/lib/ops/access";
 import { alertInput } from "@/lib/ops/contracts";
-import { acceptDelivery } from "@/lib/ops/intake";
+import { acceptDelivery, DeliveryRejection, parseDeliveryJson } from "@/lib/ops/intake";
 import { readAlertBody, webhookKey } from "@/lib/ops/webhook";
 
 const announcement = z.object({ repository: z.object({ full_name: z.string() }) });
@@ -26,17 +26,12 @@ export async function POST(req: Request, { params }: { params: Promise<{ source:
     if (!/^sha256=[a-f0-9]{64}$/.test(signature) || !timingSafeEqual(expected, Buffer.from(signature.slice(7), "hex"))) {
       throw new AuthError(401, "Invalid GitHub signature");
     }
-    let payload: unknown;
-    try {
-      payload = JSON.parse(body.toString("utf8"));
-    } catch {
-      throw new HttpError(400, "Invalid GitHub payload");
-    }
     const event = req.headers.get("x-github-event");
     const result = await acceptDelivery(id, "github", (source) => {
+      const payload = parseDeliveryJson(body);
       const repo = source.repository;
       if (!repo || !source.service_id || announcement.parse(payload).repository.full_name.toLowerCase() !== repo.toLowerCase()) {
-        throw new AuthError(403, "This connection belongs to a different repository");
+        throw new DeliveryRejection("WRONG_REPOSITORY", 403, "This connection belongs to a different repository");
       }
       if (event !== "issues") return null;
       const { action, issue } = issueEvent.parse(payload);

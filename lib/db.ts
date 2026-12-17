@@ -1,5 +1,6 @@
 // Shared PostgreSQL pool. OWNER: shared (do not change without telling your partner).
 import { Pool, QueryResultRow, types } from "pg";
+import { logError } from "./security/logging";
 
 // Column type 1114 = TIMESTAMP (without time zone). The database stores UTC (Docker default), but
 // node-pg would read those values as the machine's LOCAL time, shifting every timestamp by the UTC
@@ -15,7 +16,9 @@ function createPool(): Pool {
   }
   // connectionTimeoutMillis: if the database is unreachable (e.g. Docker is not running), fail in 5 s
   // with a clear error instead of leaving the page on "Loading..." forever.
-  return new Pool({ connectionString, connectionTimeoutMillis: 5000 });
+  const pool = new Pool({ connectionString, connectionTimeoutMillis: 5000 });
+  pool.on("error", (error) => logError("database_idle_connection_failed", error));
+  return pool;
 }
 
 export const pool: Pool = globalForPg.pgPool ?? createPool();

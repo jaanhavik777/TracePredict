@@ -50,7 +50,7 @@ export default function ResponsePlan({ record, response, canWrite, busy, submit,
         </form>}
       </section>
       <section className="ops-card ops-padded">
-        <h2>Runbook</h2>
+        <h2 id="case-runbook">Runbook</h2>
         {response.runbook ? <>
           <p className="ops-muted">{response.runbook.name} · Version {response.runbook.version}</p>
           <ul className="ops-items ops-checklist">{response.runbook.steps.map((step, index) => <li key={index}>

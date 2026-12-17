@@ -7,6 +7,8 @@ import { addWorkspaceService, digest } from "@/lib/product";
 import { actor, audit, jsonBody, workspace } from "@/lib/ops/access";
 import { acceptDelivery } from "@/lib/ops/intake";
 import { webhookKey } from "@/lib/ops/webhook";
+import { environments } from "@/lib/ops/contracts";
+import { redactSummary } from "@/lib/ops/redaction";
 
 const teamId = z.string().uuid();
 const name = z.string().trim().min(2).max(80);
@@ -20,6 +22,10 @@ const command = z.discriminatedUnion("action", [
   z.object({ action: z.literal("github"), teamId, name, serviceId, repository: repo }),
   z.object({ action: z.literal("revoke"), teamId, sourceId: z.string().uuid() }),
   z.object({ action: z.literal("test"), teamId, sourceId: z.string().uuid() }),
+  z.object({ action: z.literal("deployment"), teamId, serviceId,
+    version: z.string().trim().min(1).max(100), environment: z.enum(environments),
+    deploymentStatus: z.enum(["SUCCESS", "FAILED", "ROLLED_BACK"]),
+    deployedAt: z.string().datetime({ offset: true }).optional() }),
 ]);
 
 export async function GET(req: NextRequest) {
@@ -55,9 +61,25 @@ export async function POST(req: NextRequest) {
       )).rows;
       if (!team?.role) throw new HttpError(404, "Workspace not found");
       if (!["LEAD", "ADMIN"].includes(team.role)) throw new AuthError(403, "Only workspace leads can manage connections");
+      if ("serviceId" in body) {
+        const { rowCount } = await client.query(
+          "SELECT FROM ops.team_services WHERE team_id = $1 AND service_id = $2", [body.teamId, body.serviceId],
+        );
+        if (!rowCount) throw new HttpError(400, "Choose a service from this workspace");
+      }
       switch (body.action) {
         case "service":
           return { serviceId: await addWorkspaceService(client, body.teamId, body.name) };
+        case "deployment": {
+          const { rows: [deployment] } = await client.query<{ deployment_id: number }>(
+            `INSERT INTO deployments (service_id, version, environment, deployed_by, deployed_at, deployment_status)
+             VALUES ($1, $2, $3, $4, coalesce($5::timestamptz, clock_timestamp()) AT TIME ZONE 'UTC', $6)
+             RETURNING deployment_id`,
+            [body.serviceId, redactSummary(body.version).slice(0, 100), body.environment, user.id, body.deployedAt ?? null, body.deploymentStatus],
+          );
+          await audit(client, body.teamId, user.id, "DEPLOYMENT_RECORDED", body.teamId);
+          return { deploymentId: deployment.deployment_id };
+        }
         case "invite": {
           const token = randomBytes(32).toString("hex");
           await client.query(
@@ -84,10 +106,6 @@ export async function POST(req: NextRequest) {
           return { revoked: true };
         }
         default: {
-          const { rowCount } = await client.query(
-            "SELECT FROM ops.team_services WHERE team_id = $1 AND service_id = $2", [body.teamId, body.serviceId],
-          );
-          if (!rowCount) throw new HttpError(400, "Choose a service from this workspace");
           const id = randomUUID();
           const key = webhookKey(id);
           const repository = body.action === "github" ? body.repository : null;

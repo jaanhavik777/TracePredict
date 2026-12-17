@@ -27,7 +27,9 @@ for f in \
   sql/10_predictions.sql \
   sql/11_security_ops.sql \
   sql/12_response_ops.sql \
-  sql/13_product_workspaces.sql
+  sql/13_product_workspaces.sql \
+  sql/14_case_intelligence.sql \
+  sql/15_encrypted_evidence.sql
 do
   run_sql "$f"
 done

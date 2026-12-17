@@ -14,6 +14,7 @@
 import bcrypt from "bcryptjs";
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { logError } from "./security/logging";
 import {
   SESSION_COOKIE,
   SESSION_MAX_AGE,
@@ -34,18 +35,24 @@ export class AuthError extends Error {
 
 /** Generic HTTP error for route handlers: throw new HttpError(404, "Incident not found"). */
 export class HttpError extends Error {
-  constructor(public status: 400 | 404 | 409 | 413 | 429 | 503, message: string) {
+  constructor(public status: 400 | 403 | 404 | 409 | 413 | 429 | 503, message: string) {
     super(message);
   }
 }
 
+export function fitsBcryptPassword(value: string) {
+  return Buffer.byteLength(value, "utf8") <= 72;
+}
+
 /** Hash a plain password with bcrypt (cost 10). */
 export async function hashPassword(plain: string): Promise<string> {
+  if (!fitsBcryptPassword(plain)) throw new HttpError(400, "Use at most 72 bytes for the password");
   return bcrypt.hash(plain, 10);
 }
 
 /** Compare a plain password to a stored bcrypt hash. */
 export async function verifyPassword(plain: string, hash: string): Promise<boolean> {
+  if (!fitsBcryptPassword(plain)) return false;
   return bcrypt.compare(plain, hash);
 }
 
@@ -92,7 +99,7 @@ export function handleError(e: unknown): NextResponse {
     /timeout exceeded when trying to connect|Connection terminated|ECONNREFUSED/i.test(msg) ||
     ["ECONNREFUSED", "ETIMEDOUT", "ENOTFOUND", "ECONNRESET", "57P01", "57P03"].includes(code ?? "")
   ) {
-    console.error("Database unavailable:", msg || code);
+    logError("database_unavailable", e);
     return NextResponse.json({ error: "Database unavailable. Is Docker running?" }, { status: 503 });
   }
 
@@ -112,6 +119,6 @@ export function handleError(e: unknown): NextResponse {
         return NextResponse.json({ error: "A required value is missing" }, { status: 400 });
     }
   }
-  console.error(e);
+  logError("request_failed", e);
   return NextResponse.json({ error: "Internal server error" }, { status: 500 });
 }
